@@ -1,41 +1,193 @@
+<div align="center">
+
 # Switchboard
 
-A macOS menu-bar supervisor for local development. The SwiftUI app embeds a Rust library through UniFFI. Closing the dashboard keeps services running. Quit shuts down managed process groups in reverse dependency order.
+**A native macOS menu-bar supervisor for local development stacks.**
 
-## Run
+Run databases, workers, Docker containers, and local servers in dependency order—without keeping a dozen Terminal tabs open.
 
-Use macOS 14 or later, Xcode with Swift 5.10 or newer, and a current stable Rust toolchain. Run `make run` from this directory. The build creates a locally ad-hoc signed `build/Switchboard.app` for the host architecture. You can also open that bundle directly.
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white)
+![Swift 5.10+](https://img.shields.io/badge/Swift-5.10%2B-F05138?logo=swift&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-Stable-000000?logo=rust&logoColor=white)
+![UniFFI](https://img.shields.io/badge/Bridge-UniFFI-3B82F6)
 
-1. Click the switches icon in the menu bar and choose **Open dashboard**.
-2. Choose **Try the Studio example** to review a worker and a loopback-only Ruby server. Save with ⌘S. The example requires Ruby and free ports 7070 and 8787.
-3. Click the Studio URL in the menu panel or run the command below. The request waits for the worker and server to start. This command works even when a client does not resolve wildcard localhost names.
+</div>
 
-```sh
-curl -H 'Host: studio.localhost' http://127.0.0.1:7070/
+---
+
+Switchboard lives quietly in your macOS menu bar (`LSUIElement`—hidden from the Dock and `⌘Tab`) and pairs a **SwiftUI + AppKit** interface with an embedded **Rust** process supervisor over typed **UniFFI** bindings. Close the dashboard anytime and your services keep running; quit the app and managed process groups shut down cleanly in reverse dependency order.
+
+## Highlights
+
+- **1-Click Project Stacks & DAG Ordering** — Group services by project, launch independent siblings in parallel, and wait for readiness probes (`tcp_port`, `log_match`, `delay`, or `none`) before booting dependent services. Cancel a slow startup mid-flight or restart a single service without touching its dependencies.
+- **`.localhost` Reverse Proxy with Wake-on-Request** — Route `http://<subdomain>.localhost:7070` to local services over IPv4 or IPv6 loopback (HTTP/1.1, cleartext HTTP/2, streaming responses, and WebSocket upgrades) with pooled upstream connections, live 60-second traffic sparklines (`req/s`, `p95`, `5xx`, active WebSockets), and optional `idle_timeout_mins` auto-sleep.
+- **Port Radar & Process Adoption** — Continuously inspects listening TCP ports via Darwin `libproc`, resolves prefork servers to their master PID, and lets you **Adopt**, **Detach**, **Import as Service**, or **Kill** (with TOCTOU identity verification and `SIGTERM` → `SIGKILL` escalation). Includes built-in awareness for versioned Homebrew PostgreSQL clusters and stale `postmaster.pid` locks.
+- **Fast ANSI Console** — Bounded ring buffers in Rust (5,000 lines / 2 MiB) and AppKit `NSTextView` (1,000 lines / 512 KiB) handle 100k-line bursts without freezing. Supports standard, 256-color, and 24-bit TrueColor ANSI codes, plain-text search & copy, stream filtering (`stdout`, `stderr`, `system`, `proxy`), and auto-pause/auto-resume follow on scroll.
+- **Form Editor + Plain-Text TOML** — Add or edit services through a native SwiftUI sheet (with directory/env-file pickers and literal command fields) or edit `~/.config/switchboard/config.toml` directly in a plain-text editor with smart quotes/dashes disabled.
+- **Native macOS Crash Alerts** — Receive macOS notifications when a running service exits unexpectedly while the dashboard is inactive; click the notification to jump straight to its console.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph macOS["macos-app (SwiftUI + AppKit)"]
+        MB["MenuBarExtra Popover"]
+        DB["Overview, Console, Port Radar & Forms"]
+        ED["Plain-Text CodeEditor & ANSI LogViewer"]
+    end
+
+    subgraph FFI["Typed UniFFI Boundary"]
+        BR["uniffi::Record & uniffi::Enum"]
+    end
+
+    subgraph Core["rust-core (Tokio + Hyper + libproc)"]
+        SUP["DAG Supervisor & Process Groups"]
+        PRX["Dual-Stack Reverse Proxy & Idle Sleep"]
+        DOC["Diagnostics, Env Loader & Postgres Helper"]
+        RAD["Port Radar (C libproc Bridge)"]
+        LOG["Bounded Log Ring Buffer"]
+    end
+
+    macOS <--> FFI <--> Core
 ```
 
-Open **Overview** (⌘1) to see your stacks, start or stop a stack, and open service routes. Select a service in the sidebar for its console and traffic details. Switch to **Port Radar** with ⌘2. Use ⌘F to filter output, ⌘R in Port Radar to rescan, and ⌘, for Configuration. The error counter opens timestamped proxy markers. The gear opens the plain-text TOML editor. Scroll up to pause following output and return to the bottom to resume. Search and Copy ignore terminal escape codes.
+---
 
-**Add Service** (⌘N) opens the service form. Select or create a group, choose a working directory and environment file, configure dependencies and a readiness probe, and optionally add a local route. **Review changes** prepares a TOML draft. Check it and press ⌘S to apply. The form rewrites TOML, which removes comments and custom formatting. Use the raw editor to retain them. **Edit** in the console opens the same form for updates or deletion.
+## Quick Start
 
-Stop can cancel a pending start. Restart replaces just the selected service, leaving its dependencies running. The app can send macOS notifications for crashes when the dashboard is inactive. Click one to open that service’s logs.
+### Prerequisites
+- **macOS 14.0+** (Sonoma or later)
+- **Xcode** with Swift 5.10+
+- **Rust** stable toolchain (`cargo`, `rustc`)
 
-## Configure
+### Build & Run
+```sh
+git clone https://github.com/ScnaNner/Switchboard.git
+cd Switchboard
+make run
+```
 
-The app creates `~/.config/switchboard/config.toml` on first launch. To isolate a development instance, set `SWITCHBOARD_CONFIG` to an absolute file path and run the bundle executable directly. Use `--dashboard` to open Overview immediately, or `--dashboard --console` to start on the first service. Only use trusted configuration files. Commands run as your user through zsh. Local requests can start services with wake enabled.
+`make run` compiles the Rust static library, generates typed Swift/C UniFFI bindings, builds the app icon and release binary, ad-hoc signs `build/Switchboard.app`, and launches it in your menu bar.
 
-- Each service needs a unique ID, a group ID, a name, and a foreground command. Relative env files resolve from the working directory, which defaults to your home directory. The login environment loads once. Service env overrides take precedence over the dotenv file.
-- Stop a service before changing its definition. Invalid external edits leave the last valid configuration active. Save again after correcting the file.
-- Readiness accepts `none`, `tcp_port`, `log_match` or `delay` with `delay_ms`. The default timeout is 30 seconds. Use an explicit probe when startup takes time. Siblings start in parallel within each dependency layer.
-- Port Radar checks visible TCP listeners every five seconds. macOS permissions may hide other users’ processes. Adopt tracks an existing listener. Detach (−) leaves it running, as do group stop and Quit. Confirm Stop (■) to request shutdown of the same adopted PID without force-killing it. For a matching Homebrew PostgreSQL user job this runs `brew services stop postgresql@18` (using the installed major version), which also disables login startup. For standalone PostgreSQL this requests fast shutdown, disconnecting clients and rolling back active transactions. Opt in to `auto_adopt = true` to adopt a matching executable during scans or on start. Detach keeps that process separate until you start or adopt it again. A replacement process is eligible for automatic adoption. An occupied port is informational until a start fails. **Discovered on this Mac** shows the oldest visible listener per TCP port, so prefork workers share one entry with their parent. Import fills in the port and executable path. For versioned Homebrew PostgreSQL, Switchboard checks the default cluster’s postmaster PID and port before including the stable opt path and data directory. Subsequent starts run the server directly. Check the arguments and working directory before saving. A confirmed kill sends SIGTERM and waits five seconds. If the same process still owns the port, Switchboard rechecks its identity and sends SIGKILL.
-- The proxy listens on IPv4 loopback and attempts IPv6 loopback. It can reach either kind of local upstream and pools ordinary HTTP connections. It accepts HTTP/1.1 and cleartext HTTP/2 and forwards HTTP/1.1, including streaming responses and WebSocket upgrades. The Configuration panel describes optional port 80 forwarding. No privileged firewall changes are made. Set `idle_timeout_mins` above zero to stop proxy-started services after inactivity. Active requests, WebSockets, and running dependents prevent idle shutdown. Zero disables idle shutdown.
-- Traffic metrics cover 60 seconds. The p95 estimate uses the upper edge of a latency histogram bucket and includes startup time through response headers. The engine caps logs at 5,000 lines or 2 MiB per service. The dashboard reads only the selected service, at most 500 recent lines or 256 KiB per batch. It keeps up to 1,000 lines or 512 KiB of text. During bursts it inserts a skipped-line marker between the previous context and live tail.
+### Try the Built-In Studio Demo
+1. Click the **switches** icon in the menu bar and choose **Open dashboard**.
+2. Click **Try the Studio example** to load a sample background worker and loopback Ruby HTTP server (uses ports `7070` and `8787`), then press `⌘S` to save.
+3. Click the `studio.localhost:7070` link in the popover—or run:
+   ```sh
+   curl -H 'Host: studio.localhost' http://127.0.0.1:7070/
+   ```
+   Switchboard wakes the worker, waits for its log readiness match, starts the Ruby server, and serves the response automatically.
 
-## Verify
+---
 
-- `make bindings` builds the library and generates the Swift and C interface files.
-- `make build` builds and signs the app. `make test` runs Rust tests using temporary files, local processes and ephemeral loopback ports.
-- `make swift-test` checks macOS editing, ANSI output, console behavior and the typed service bridge.
-- `make previews` renders light and dark layouts with sample data in `build/previews`.
-- `make smoke` starts an isolated instance, edits its config, requests the demo route, reports resident memory in KiB, and checks process cleanup.
-- After building, run `BURST=1 bash scripts/smoke.sh --dashboard` to add 100,000 lines of output with the window open. The smoke tests use the macOS Ruby executable.
+## Configuration
+
+Switchboard creates `~/.config/switchboard/config.toml` on first launch and hot-reloads valid external edits. You can also isolate a test instance by setting `SWITCHBOARD_CONFIG=/path/to/config.toml` and running `build/Switchboard.app/Contents/MacOS/Switchboard --dashboard` (add `--console` to jump straight to the first service).
+
+### Example `config.toml`
+
+```toml
+version = 1
+
+[proxy]
+enabled = true
+listen_port = 7070
+idle_timeout_mins = 15 # 0 disables idle auto-sleep
+
+[[groups]]
+id = "backend"
+name = "Backend Stack"
+
+[[services]]
+id = "postgres"
+group_id = "backend"
+name = "PostgreSQL"
+command = "postgres -D /opt/homebrew/var/postgresql@18"
+port = 5432
+auto_adopt = true
+[services.readiness]
+type = "tcp_port"
+port = 5432
+timeout_secs = 20
+
+[[services]]
+id = "redis"
+group_id = "backend"
+name = "Redis"
+command = "redis-server"
+port = 6379
+[services.readiness]
+type = "tcp_port"
+
+[[services]]
+id = "api"
+group_id = "backend"
+name = "API Server"
+command = "npm run dev"
+working_dir = "~/Projects/my-api"
+env_file = ".env"
+port = 3000
+depends_on = ["postgres", "redis"]
+[services.readiness]
+type = "log_match"
+pattern = "Listening on"
+timeout_secs = 30
+[services.proxy]
+subdomain = "api"
+wake_on_request = true
+```
+
+### Key Options
+| Option | Details |
+| :--- | :--- |
+| `working_dir` / `env_file` | Defaults to `$HOME`. Login `zsh` environment loads once at startup; `.env` resolves relative to `working_dir`; inline `env = { ... }` overrides `.env`. |
+| `readiness.type` | `none`, `tcp_port` (checks IPv4 & IPv6 loopback), `log_match` (regex), or `delay` (`delay_ms`). Default timeout: `30s`. |
+| `stop_signal` / `stop_command` | Sends `SIGTERM` (or `SIGINT`) to the entire Unix process group (`killpg`), with optional `stop_command` and `stop_timeout_secs` before `SIGKILL`. |
+| `auto_adopt` | Automatically adopts an existing listener whose executable matches the service command; manual **Detach** stays detached until you start/adopt again or the process changes. |
+| `proxy.idle_timeout_mins` | Stops proxy-woken services after `N` minutes of inactivity (skipped while requests, WebSockets, or running dependents are active). |
+
+> [!NOTE]
+> **Port 80 URLs:** Switchboard binds only to loopback (`127.0.0.1` / `::1`) and never modifies system firewall rules. For port-free `http://api.localhost` URLs, configure a loopback-only `pf` redirect to your `listen_port`.
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `⌘1` | Open **Overview** |
+| `⌘2` | Open **Port Radar** |
+| `⌘,` | Open **Configuration** (`config.toml`) |
+| `⌘N` | **Add Service** form |
+| `⌘S` | Save configuration |
+| `⌘F` | Filter console output |
+| `⌘R` | Rescan listeners in Port Radar |
+| `⌘D` / `⌘Q` | Open Dashboard / Quit (from menu bar popover) |
+
+---
+
+## Development & Verification
+
+| Command | Description |
+| :--- | :--- |
+| `make bindings` | Build `librust_core.a` and regenerate Swift/C UniFFI bindings |
+| `make build` | Build app icon, compile release Swift binary, and ad-hoc sign `build/Switchboard.app` |
+| `make run` | Build and open `build/Switchboard.app` |
+| `make test` | Run Rust unit & integration tests (temp dirs, local processes, ephemeral loopback ports) |
+| `make swift-test` | Run XCTest suite (ANSI rendering, plain-text editors, console follow/eviction, UniFFI bridge) |
+| `make previews` | Render light & dark UI layouts with sample data into `build/previews` |
+| `make smoke` | Launch isolated app, edit config, wake demo route via proxy, check RSS & clean shutdown |
+
+To stress-test the console with a 100,000-line output burst while the dashboard is open:
+```sh
+BURST=1 bash scripts/smoke.sh --dashboard
+```
+
+---
+
+## Security & Trust Model
+
+- **Local-only:** Switchboard makes no external network calls and binds its reverse proxy strictly to loopback.
+- **Trusted configs only:** Service commands execute as your user via `/bin/zsh -c`, and local HTTP requests to `*.localhost` can wake services configured with `wake_on_request = true`. Only use configuration files you trust.
