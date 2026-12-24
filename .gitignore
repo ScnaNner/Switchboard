@@ -1,0 +1,23 @@
+# Build outputs & generated bindings
+build/
+rust-core/target/
+macos-app/.build/
+macos-app/.swiftpm/
+macos-app/Sources/CoreFFI/
+macos-app/Sources/Switchboard/rust_core.swift
+
+# Local planning & scratch docs
+plans/
+
+# IDE & OS files
+.idea/
+.vscode/
+.DS_Store
+*.swp
+*.swo
+*~
+
+# Local environment & temporary files
+.env
+.env.local
+*.tmp
